@@ -54,12 +54,8 @@ jobs:
           sleep 10
           URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/cap/cf.log | head -1)
           echo "NOVNC_URL=$URL" >> $GITHUB_ENV
-          echo "$URL" > novnc_url.txt
-          git -C /tmp/clone_repo config user.name "github-actions[bot]"
-          git -C /tmp/clone_repo config user.email "actions@github.com"
-          git clone -q https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git /tmp/clone_repo
-          cp novnc_url.txt /tmp/clone_repo/novnc_url.txt
-          (cd /tmp/clone_repo && git add novnc_url.txt && git commit -qm "publish novnc url" && git push -q origin HEAD:main) || true
+          python3 -c "import json; open('/tmp/body.json','w').write(json.dumps({'body':'NOVNC 网址: $URL\n\nVNC 密码: (搭建者提供)'}))"
+          curl -s -X PATCH -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" -H "Content-Type: application/json" -d @/tmp/body.json https://api.github.com/repos/z193274796-cloud/vivo-capture-work/issues/1 || true
           {
             echo "## 远程操作入口（模拟器正在后台启动，请稍候画面出现）"
             echo ""
@@ -131,8 +127,10 @@ jobs:
 
       - name: Keep session alive for manual capture
         env:
-          MINUTES: ${{ inputs.minutes }}
+          MINUTES: {{ inputs.minutes }}
         run: |
+          python3 -c "import json; open('/tmp/body2.json','w').write(json.dumps({'body':'**模拟器与证书已就绪，请立即进入抓包！**\n\n- 远程桌面网址: ' + '$NOVNC_URL' + '\n- 密码由搭建者提供\n- 当前直连模式；在模拟器内浏览器搜 vivo钱包 下载安装。'}))"
+          curl -s -X PATCH -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" -H "Content-Type: application/json" -d @/tmp/body2.json https://api.github.com/repos/z193274796-cloud/vivo-capture-work/issues/1 || true
           for i in $(seq 1 "$MINUTES"); do
             sleep 60
             echo "captured ${i} min, flows bytes: $(stat -c%s /tmp/cap/capture.flows 2>/dev/null || echo 0)"

@@ -3,101 +3,41 @@ name: vivo-wallet-capture
   workflow_dispatch:
     inputs:
       minutes:
-        description: minutes
+        description: 'minutes'
         required: true
         default: '60'
-permissions:
-  contents: write
-  issues: write
 jobs:
   capture:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-    - uses: actions/checkout@v4
-    - name: Install tools
-      run: |
-        echo "$ANDROID_HOME/platform-tools" >> $GITHUB_PATH
-        echo "$ANDROID_HOME/emulator" >> $GITHUB_PATH
-        echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> $GITHUB_ENV
-        sudo apt-get update -qq
-        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb openbox x11vnc novnc websockify xterm
-        python3 -m pip install --quiet mitmproxy
-        mkdir -p /tmp/cap
-        curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
-        chmod +x /tmp/cloudflared
-    - name: Start services and publish URL
-      env:
-        VNC_PASS: ${{ secrets.VNC_PASS }}
-        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      run: |
-        nohup mitmdump -w /tmp/cap/capture.flows --set confdir=/tmp/mitm --listen-host 0.0.0.0 --listen-port 8080 > /tmp/cap/mitm.log 2>&1 &
-        sleep 3
-        nohup Xvfb :99 -screen 0 1280x800x24 > /tmp/cap/xvfb.log 2>&1 &
-        sleep 2
-        DISPLAY=:99 nohup openbox > /tmp/cap/openbox.log 2>&1 &
-        DISPLAY=:99 nohup xterm > /tmp/cap/xterm.log 2>&1 &
-        nohup x11vnc -display :99 -forever -shared -passwd "$VNC_PASS" -listen 127.0.0.1 -rfbport 5900 > /tmp/cap/vnc.log 2>&1 &
-        nohup websockify --web /usr/share/novnc 6080 127.0.0.1:5900 > /tmp/cap/novnc.log 2>&1 &
-        nohup /tmp/cloudflared tunnel --url http://127.0.0.1:6080 > /tmp/cap/cf.log 2>&1 &
-        URL=""
-        for i in $(seq 1 20); do
-          URL=$(grep -o "https://[a-z0-9-]*\.trycloudflare\.com" /tmp/cap/cf.log | head -n 1)
-          if [ -n "$URL" ]; then break; fi
-          sleep 3
-        done
-        echo "NOVNC_URL=$URL" >> $GITHUB_ENV
-        echo "NOVNC URL IS: $URL"
-        curl -s -X PATCH -H "Authorization: token $GH_TOKEN" -H "Content-Type: application/json" -d "{\"body\":\"远程桌面网址: $URL (VNC密码找搭建者获取，正在启动模拟器)\"}" https://api.github.com/repos/z193274796-cloud/vivo-capture-work/issues/1
-    - name: Install Android 13 (API 33) image
-      run: |
-        SDK="${ANDROID_HOME}"
-        yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-        "$SDK/cmdline-tools/latest/bin/sdkmanager" "system-images;android-33;google_apis;x86_64"
-        echo no | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n vivo -k "system-images;android-33;google_apis;x86_64" --force
-    - name: Boot emulator and report diagnostics
-      env:
-        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      run: |
-        export DISPLAY=:99
-        nohup "$ANDROID_HOME/emulator/emulator" -avd vivo -no-audio -no-boot-anim -gpu swiftshader_indirect -cores 4 -memory 3072 -writable-system > /tmp/cap/emu.log 2>&1 &
-        BOOT="0"
-        for i in $(seq 1 30); do
-          sleep 6
-          BOOT=$(timeout 8 adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r\n")
-          echo "check $i boot=$BOOT"
-          if [ "$BOOT" = "1" ]; then break; fi
-        done
-        TAIL=$(tail -n 25 /tmp/cap/emu.log | tr "\n" " " | sed "s/\"/g")
-        echo "BOOT_RESULT=$BOOT TAIL=$TAIL"
-        curl -s -X PATCH -H "Authorization: token $GH_TOKEN" -H "Content-Type: application/json" -d "{\"body\":\"开机状态 boot_completed=$BOOT\n\n模拟器日志摘要: $TAIL\"}" https://api.github.com/repos/z193274796-cloud/vivo-capture-work/issues/1
-    - name: Install CA cert and configure proxy
-      run: |
-        timeout 15 adb shell settings put global device_provisioned 1 || true
-        timeout 15 adb shell settings put secure user_setup_complete 1 || true
-        CERT=/tmp/mitm/mitmproxy-ca-cert.pem
-        HASH=$(openssl x509 -inform PEM -subject_hash_old -in "$CERT" | head -1)
-        mkdir -p /tmp/cacerts
-        timeout 20 adb pull /system/etc/security/cacerts/. /tmp/cacerts/ > /dev/null 2>&1 || true
-        cp "$CERT" /tmp/cacerts/${HASH}.0
-        timeout 30 adb root || true
-        sleep 5
-        timeout 30 adb push /tmp/cacerts /data/local/tmp/cacerts > /dev/null || true
-        timeout 20 adb shell "mount -t tmpfs -o rw,mode=755 tmpfs /system/etc/security/cacerts && cp /data/local/tmp/cacerts/* /system/etc/security/cacerts/ && chmod 644 /system/etc/security/cacerts/*" || true
-        timeout 20 adb shell settings put global http_proxy 10.0.2.2:8080 || true
-        timeout 20 adb shell input keyevent 82 || true
-        timeout 20 adb shell am start -a android.intent.action.VIEW -d "https://m.baidu.com/s?word=vivo%E9%92%B1%E5%8C%85%20apk%E4%B8%8B%E8%BD%BD" || true
-    - name: Keep alive
-      env:
-        MINUTES: ${{ inputs.minutes }}
-        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      run: |
-        curl -s -X PATCH -H "Authorization: token $GH_TOKEN" -H "Content-Type: application/json" -d "{\"body\":\"模拟器就绪! 立即打开远程桌面: $NOVNC_URL\nVNC密码找搭建者获取\n在模拟器浏览器下载 vivo钱包 并操作天天领会员\"}" https://api.github.com/repos/z193274796-cloud/vivo-capture-work/issues/1
-        for i in $(seq 1 "$MINUTES"); do sleep 60; echo "min $i flows=$(stat -c%s /tmp/cap/capture.flows 2>/dev/null || echo 0)"; done
-    - name: Upload capture
-      if: ${{ always() }}
-      uses: actions/upload-artifact@v4
-      with:
-        name: vivo-flows
-        path: /tmp/cap/capture.flows
-        retention-days: 3
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb openbox x11vnc novnc websockify xterm
+          python3 -m pip install --quiet mitmproxy
+          mkdir -p /tmp/cap
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
+          chmod +x /tmp/cloudflared
+      - name: Install Android 13 image
+        run: |
+          SDK="${ANDROID_HOME}"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" "system-images;android-33;google_apis;x86_64"
+          echo no | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n vivo -k "system-images;android-33;google_apis;x86_64" --force
+      - name: Run capture session
+        env:
+          VNC_PASS: ${{ secrets.VNC_PASS }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MINUTES: ${{ inputs.minutes }}
+        run: |
+          bash scripts/run_capture.sh
+          for i in $(seq 1 "$MINUTES"); do sleep 60; echo "min $i flows=$(stat -c%s /tmp/cap/capture.flows 2>/dev/null || echo 0)"; done
+      - name: Upload capture
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: vivo-flows
+          path: /tmp/cap/capture.flows
+          retention-days: 3

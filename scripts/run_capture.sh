@@ -2,7 +2,7 @@
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
 export ANDROID_SDK_ROOT="$ANDROID_HOME"
 export DISPLAY=:99
-export ANDROID_AVD_HOME="$HOME/.android/avd"
+export ANDROID_AVD_HOME="/tmp/avd"
 export ANDROID_SDK_HOME="$HOME"
 
 # start mitm + vnc
@@ -27,7 +27,7 @@ done
 ls -la ~/.android/avd/ || true
 find / -name "config.ini" 2>/dev/null | grep avd || true
 
-nohup "$ANDROID_HOME/emulator/emulator" -avd vivo -no-audio -no-boot-anim -gpu swiftshader_indirect -verbose > /tmp/cap/emu.log 2>&1 &
+nohup "$ANDROID_HOME/emulator/emulator" -avd vivo -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -no-snapshot-save -no-snapshot-load -verbose > /tmp/cap/emu.log 2>&1 &
 EMU_PID=$!
 
 BOOT="0"

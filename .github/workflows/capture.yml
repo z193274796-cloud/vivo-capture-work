@@ -23,12 +23,12 @@ jobs:
     - name: Install Android 13 image and write AVD
       run: |
         export ANDROID_SDK_HOME="$HOME"
-        export ANDROID_AVD_HOME="$HOME/.android/avd"
+        export ANDROID_AVD_HOME="/tmp/avd"
         echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> $GITHUB_ENV
         SDK="${ANDROID_HOME}"
         yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
         "$SDK/cmdline-tools/latest/bin/sdkmanager" "system-images;android-33;google_apis;x86_64"
-        mkdir -p "$HOME/.android/avd/vivo.avd"
+        mkdir -p "/tmp/avd/vivo.avd"
         # Standard avdmanager format uses relative path from AVD content dir: ../../../system-images/... or ../../system-images? Actually avdmanager writes:
         # image.sysdir.1 = ../../system-images/android-33/google_apis/x86_64/ (from ~/.android/avd/vivo.avd up two -> ~/.android, wrong!)
         # avdmanager standard value is absolute path OR relative to SDK root with avd config path resolution. Best: use avdmanager WITH JAVA_HOME set, then inspect what it writes!
@@ -39,12 +39,15 @@ jobs:
         find /home/runner -name "config.ini" 2>/dev/null | xargs -r ls -la
         echo "=== content ==="
         find /home/runner -name "config.ini" 2>/dev/null | head -n 1 | xargs -r cat
+
+        df -h /tmp "$HOME"
     - name: Run capture session
       env:
         VNC_PASS: ${{ secrets.VNC_PASS }}
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         MINUTES: ${{ inputs.minutes }}
         PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
+        ANDROID_AVD_HOME: /tmp/avd
       run: |
         bash scripts/run_capture.sh
         for i in $(seq 1 "$MINUTES"); do sleep 60; echo "min $i flows=$(stat -c%s /tmp/cap/capture.flows 2>/dev/null || echo 0)"; done

@@ -20,12 +20,33 @@ jobs:
         mkdir -p /tmp/cap
         curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
         chmod +x /tmp/cloudflared
-    - name: Install Android 13 image
+    - name: Install Android 13 image and write AVD
       run: |
         SDK="${ANDROID_HOME}"
+        SYS_DIR="$SDK/system-images/android-33/google_apis/x86_64"
         yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
         "$SDK/cmdline-tools/latest/bin/sdkmanager" "system-images;android-33;google_apis;x86_64"
-        echo no | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n vivo -k "system-images;android-33;google_apis;x86_64" --force
+        mkdir -p "$HOME/.android/avd/vivo.avd"
+        echo "image.sysdir.1=system-images/android-33/google_apis/x86_64/" > "$HOME/.android/avd/vivo.ini"
+        cat > "$HOME/.android/avd/vivo.avd/config.ini" <<'CFG'
+        AvdId=vivo
+        avd.ini.displayname=vivo
+        hw.cpu.arch=x86_64
+        hw.cpu.ncore=4
+        hw.device.manufacturer=Google
+        hw.device.name=pixel_5
+        hw.lcd.density=240
+        hw.lcd.height=960
+        hw.lcd.width=540
+        hw.ramSize=3072
+        hw.keyboard=yes
+        image.sysdir.1=system-images/android-33/google_apis/x86_64/
+        playstore.enabled=false
+        skin.name=540x960
+        tag.display=Google APIs
+        tag.id=google_apis
+        CFG
+        ls -la "$HOME/.android/avd/vivo.avd/"
     - name: Run capture session
       env:
         VNC_PASS: ${{ secrets.VNC_PASS }}

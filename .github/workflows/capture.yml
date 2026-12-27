@@ -40,36 +40,37 @@ jobs:
         nohup x11vnc -display :99 -forever -shared -passwd "$VNC_PASS" -listen 127.0.0.1 -rfbport 5900 > /tmp/cap/vnc.log 2>&1 &
         nohup websockify --web /usr/share/novnc 6080 127.0.0.1:5900 > /tmp/cap/novnc.log 2>&1 &
         nohup /tmp/cloudflared tunnel --url http://127.0.0.1:6080 > /tmp/cap/cf.log 2>&1 &
-        for i in $(seq 1 30); do
-          URL=$(python3 -c "import re; s=open("/tmp/cap/cf.log").read(); m=re.findall(r"https://[a-z0-9-]+\.trycloudflare\.com", s); print(m[0] if m else "")")
-          [ -n "$URL" ] && break
+        URL=""
+        for i in $(seq 1 20); do
+          URL=$(grep -o "https://[a-z0-9-]*\.trycloudflare\.com" /tmp/cap/cf.log | head -n 1)
+          if [ -n "$URL" ]; then break; fi
           sleep 3
         done
         echo "NOVNC_URL=$URL" >> $GITHUB_ENV
-        echo "found url: $URL"
-        python3 -c 'import json,os,urllib.request; b="**远程桌面网址**: **" + os.environ.get("NOVNC_URL","") + "**\n\nVNC 密码: 找搭建者获取。\n正在启动 Android 13 模拟器..."; r=urllib.request.Request("https://api.github.com/repos/z193274796-cloud/vivo-capture-work/issues/1",data=json.dumps({"body":b}).encode(),method="PATCH",headers={"Authorization":"token "+os.environ["GH_TOKEN"],"Content-Type":"application/json"}); urllib.request.urlopen(r)' || true
+        echo "NOVNC URL IS: $URL"
+        curl -s -X PATCH -H "Authorization: token $GH_TOKEN" -H "Content-Type: application/json" -d "{\"body\":\"远程桌面网址: $URL (VNC密码找搭建者获取，正在启动模拟器)\"}" https://api.github.com/repos/z193274796-cloud/vivo-capture-work/issues/1
     - name: Install Android 13 (API 33) image
       run: |
         SDK="${ANDROID_HOME}"
         yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
         "$SDK/cmdline-tools/latest/bin/sdkmanager" "system-images;android-33;google_apis;x86_64"
         echo no | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n vivo -k "system-images;android-33;google_apis;x86_64" --force
-    - name: Boot emulator and report live diagnostics
+    - name: Boot emulator and report diagnostics
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         export DISPLAY=:99
-        ls -la /dev/kvm || true
         nohup "$ANDROID_HOME/emulator/emulator" -avd vivo -no-audio -no-boot-anim -gpu swiftshader_indirect -cores 4 -memory 3072 -writable-system > /tmp/cap/emu.log 2>&1 &
-        for i in $(seq 1 20); do
-          sleep 10
-          STATE=$(timeout 8 adb get-state 2>&1 | tr "\n" " ")
+        BOOT="0"
+        for i in $(seq 1 30); do
+          sleep 6
           BOOT=$(timeout 8 adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r\n")
-          echo "[$i] state=$STATE boot=$BOOT"
+          echo "check $i boot=$BOOT"
           if [ "$BOOT" = "1" ]; then break; fi
         done
-        tail -n 40 /tmp/cap/emu.log > /tmp/emu_tail.txt
-        python3 -c 'import json,os,urllib.request; b="state: " + os.environ.get("ST","") + "\n\n```\n" + open("/tmp/emu_tail.txt").read()[-3000:] + "\n```"; r=urllib.request.Request("https://api.github.com/repos/z193274796-cloud/vivo-capture-work/issues/1",data=json.dumps({"body":b}).encode(),method="PATCH",headers={"Authorization":"token "+os.environ["GH_TOKEN"],"Content-Type":"application/json"}); urllib.request.urlopen(r)' || true
+        TAIL=$(tail -n 25 /tmp/cap/emu.log | tr "\n" " " | sed "s/\"/g")
+        echo "BOOT_RESULT=$BOOT TAIL=$TAIL"
+        curl -s -X PATCH -H "Authorization: token $GH_TOKEN" -H "Content-Type: application/json" -d "{\"body\":\"开机状态 boot_completed=$BOOT\n\n模拟器日志摘要: $TAIL\"}" https://api.github.com/repos/z193274796-cloud/vivo-capture-work/issues/1
     - name: Install CA cert and configure proxy
       run: |
         timeout 15 adb shell settings put global device_provisioned 1 || true
@@ -86,12 +87,12 @@ jobs:
         timeout 20 adb shell settings put global http_proxy 10.0.2.2:8080 || true
         timeout 20 adb shell input keyevent 82 || true
         timeout 20 adb shell am start -a android.intent.action.VIEW -d "https://m.baidu.com/s?word=vivo%E9%92%B1%E5%8C%85%20apk%E4%B8%8B%E8%BD%BD" || true
-    - name: Ready on Issue and keep alive
+    - name: Keep alive
       env:
         MINUTES: ${{ inputs.minutes }}
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
-        python3 -c 'import json,os,urllib.request; b="**模拟器与证书流程已执行完！立即打开远程桌面操作**\n\n- 网址: **" + os.environ.get("NOVNC_URL","") + "**\n- 密码: 找搭建者\n- 如模拟器窗口未显示，在桌面右键打开终端运行: DISPLAY=:99 $ANDROID_HOME/emulator/emulator -avd vivo -no-audio -gpu swiftshader_indirect -http-proxy http://127.0.0.1:8080 &"; r=urllib.request.Request("https://api.github.com/repos/z193274796-cloud/vivo-capture-work/issues/1",data=json.dumps({"body":b}).encode(),method="PATCH",headers={"Authorization":"token "+os.environ["GH_TOKEN"],"Content-Type":"application/json"}); urllib.request.urlopen(r)' || true
+        curl -s -X PATCH -H "Authorization: token $GH_TOKEN" -H "Content-Type: application/json" -d "{\"body\":\"模拟器就绪! 立即打开远程桌面: $NOVNC_URL\nVNC密码找搭建者获取\n在模拟器浏览器下载 vivo钱包 并操作天天领会员\"}" https://api.github.com/repos/z193274796-cloud/vivo-capture-work/issues/1
         for i in $(seq 1 "$MINUTES"); do sleep 60; echo "min $i flows=$(stat -c%s /tmp/cap/capture.flows 2>/dev/null || echo 0)"; done
     - name: Upload capture
       if: ${{ always() }}

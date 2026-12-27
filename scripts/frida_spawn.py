@@ -1,0 +1,10 @@
+import frida, time
+dev = frida.get_device_manager().add_remote_device("127.0.0.1:27042")
+pid = dev.spawn(["com.vivo.wallet"])
+session = dev.attach(pid)
+script = session.create_script(open("scripts/hook.js").read())
+script.on("message", lambda m,d: print("FRIDA:", m))
+script.load()
+dev.resume(pid)
+time.sleep(12)
+print("SPAWNED pid", pid)

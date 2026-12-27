@@ -52,12 +52,12 @@ jobs:
         fi
         sleep 5
         bash scripts/capture-extra.sh
-    - name: Install vivo wallet and appstore
-      run: |-
-        bash scripts/install-vivo.sh 2>&1 | tee /tmp/install.log
-        python3 scripts/post_issue.py /tmp/install.log || true
+    - name: Install vivo wallet and run Frida hook
       env:
         PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
+      run: |-
+        bash scripts/run-frida.sh 2>&1 | tee /tmp/frida_out.log
+        python3 scripts/post_issue.py /tmp/frida_out.log || true
     - name: Expose tunnel and publish URL to Issue
       env:
         TUNNEL: cloudflared

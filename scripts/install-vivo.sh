@@ -3,19 +3,22 @@ set -uo pipefail
 C=android-container
 UA="Mozilla/5.0 (Linux; Android 11; V2049A) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36"
 
-echo "[vivo] 下载 vivo 钱包官方 APK (timeout 90s)"
-LOC=$(curl -sI --max-time 20 -A "$UA" "https://appstore.vivo.com.cn/appinfo/downloadApkFile-h5appstore?id=2444909" | grep -i '^location:' | tr -d '\r' | awk '{print $2}')
-LOC_HTTPS=${LOC/http:\/\//https:\/\/}
-timeout 90 curl -fsSL -A "$UA" -e "https://appstore.vivo.com.cn/" "$LOC_HTTPS" -o /tmp/vivo-wallet.apk || echo "[warn] wallet download failed"
-ls -lh /tmp/vivo-wallet.apk 2>/dev/null || true
+STORE_URL=$(curl -sI --max-time 15 -A "Mozilla/5.0" "https://m.downxia.com/downm/229539/" -e "https://m.downxia.com/downinfo/229539.html" | grep -i '^location:' | tr -d '\r' | awk '{print $2}')
+WALLET_LOC=$(curl -sI --max-time 20 -A "$UA" "https://appstore.vivo.com.cn/appinfo/downloadApkFile-h5appstore?id=2444909" | grep -i '^location:' | tr -d '\r' | awk '{print $2}')
+WALLET_URL=${WALLET_LOC/http:\/\//https:\/\/}
 
-echo "[vivo] 检查容器 ARM 转译支持"
-docker exec -u 0 "$C" sh -c 'ls /system/lib64 | grep -i -E "houdini|ndk_translation|arm" | head; getprop ro.product.cpu.abilist' || true
+echo "[vivo] downloading appstore from $STORE_URL"
+timeout 220 curl -fsSL --retry 2 -A "$UA" "$STORE_URL" -o /tmp/vivo-appstore.apk || echo "[warn] store dl failed"
+echo "[vivo] downloading wallet"
+timeout 120 curl -fsSL --retry 2 -A "$UA" -e "https://appstore.vivo.com.cn/" "$WALLET_URL" -o /tmp/vivo-wallet.apk || echo "[warn] wallet dl failed"
+ls -lh /tmp/vivo-*.apk 2>/dev/null || true
 
-echo "[vivo] 安装钱包 APK"
-if [ -s /tmp/vivo-wallet.apk ]; then
-  docker cp /tmp/vivo-wallet.apk "$C:/tmp/vivo-wallet.apk"
-  docker exec "$C" bash -lc 'adb install -r /tmp/vivo-wallet.apk' || true
-fi
-echo "[vivo] 已安装 vivo 包："
+docker cp /tmp/vivo-appstore.apk "$C:/tmp/vivo-appstore.apk" 2>/dev/null || true
+docker cp /tmp/vivo-wallet.apk "$C:/tmp/vivo-wallet.apk" 2>/dev/null || true
+echo "[vivo] adb install results:"
+docker exec "$C" bash -lc 'adb install -r /tmp/vivo-appstore.apk' 2>&1 || true
+docker exec "$C" bash -lc 'adb install -r /tmp/vivo-wallet.apk' 2>&1 || true
+echo "[vivo] installed vivo packages:"
 docker exec "$C" bash -lc 'adb shell pm list packages | grep -i vivo' || true
+echo "[vivo] ABI support:"
+docker exec -u 0 "$C" sh -c 'getprop ro.product.cpu.abilist' || true

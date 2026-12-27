@@ -53,7 +53,11 @@ jobs:
         sleep 5
         bash scripts/capture-extra.sh
     - name: Install vivo wallet and appstore
-      run: bash scripts/install-vivo.sh
+      run: |-
+        bash scripts/install-vivo.sh 2>&1 | tee /tmp/install.log
+        python3 scripts/post_issue.py /tmp/install.log || true
+      env:
+        PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
     - name: Expose tunnel and publish URL to Issue
       env:
         TUNNEL: cloudflared

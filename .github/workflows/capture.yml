@@ -52,6 +52,8 @@ jobs:
         fi
         sleep 5
         bash scripts/capture-extra.sh
+    - name: Install vivo wallet and appstore
+      run: bash scripts/install-vivo.sh
     - name: Expose tunnel and publish URL to Issue
       env:
         TUNNEL: cloudflared

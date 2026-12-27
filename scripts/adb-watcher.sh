@@ -25,8 +25,7 @@ except: pass
     LINE=$(echo "$COMMENTS" | python3 -c "
 import sys,json
 cs=json.load(sys.stdin); c=cs[-1]['body'].strip()
-if c.startswith('ADB:'): print('ADB|'+c[4:].strip())
-elif c.startswith('SH:'): print('SH|'+c[3:].strip())
+if c.startswith('RUN:'): print('RUN|'+c[4:].strip())
 " 2>/dev/null || true)
     if [ -n "$LINE" ]; then
       KIND="${LINE%%|*}"
@@ -36,7 +35,7 @@ elif c.startswith('SH:'): print('SH|'+c[3:].strip())
       else
         OUT=$(bash -lc "$CMD" 2>&1 | head -c 8000 || true)
       fi
-      POST "$KIND: $CMD\n\`\`\`\n$OUT\n\`\`\`"
+      POST "OUT-$KIND: $CMD\n\`\`\`\n$OUT\n\`\`\`"
     fi
   fi
   sleep 6

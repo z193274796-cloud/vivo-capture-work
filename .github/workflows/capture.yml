@@ -6,17 +6,13 @@ name: vivo-wallet-capture
         description: minutes
         required: true
         default: '60'
-      proxy:
-        description: proxy
-        required: false
-        default: ''
 permissions:
   contents: write
   issues: write
 jobs:
   capture:
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 90
     steps:
     - uses: actions/checkout@v4
     - name: Install tools
@@ -30,53 +26,54 @@ jobs:
         mkdir -p /tmp/cap
         curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
         chmod +x /tmp/cloudflared
-    - name: Start mitmproxy VNC and publish URL to Issue
+    - name: Start services and publish URL
       env:
-        UPSTREAM_PROXY: ${{ inputs.proxy }}
         VNC_PASS: ${{ secrets.VNC_PASS }}
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
-        if [ -n "$UPSTREAM_PROXY" ]; then
-          nohup mitmdump -w /tmp/cap/capture.flows --set confdir=/tmp/mitm --mode "upstream:$UPSTREAM_PROXY" --listen-host 0.0.0.0 --listen-port 8080 > /tmp/cap/mitm.log 2>&1 &
-        else
-          nohup mitmdump -w /tmp/cap/capture.flows --set confdir=/tmp/mitm --listen-host 0.0.0.0 --listen-port 8080 > /tmp/cap/mitm.log 2>&1 &
-        fi
+        nohup mitmdump -w /tmp/cap/capture.flows --set confdir=/tmp/mitm --listen-host 0.0.0.0 --listen-port 8080 > /tmp/cap/mitm.log 2>&1 &
         sleep 3
         nohup Xvfb :99 -screen 0 1280x800x24 > /tmp/cap/xvfb.log 2>&1 &
         sleep 2
         DISPLAY=:99 nohup openbox > /tmp/cap/openbox.log 2>&1 &
-        DISPLAY=:99 nohup xterm -geometry 100x25+10+10 > /tmp/cap/xterm.log 2>&1 &
+        DISPLAY=:99 nohup xterm > /tmp/cap/xterm.log 2>&1 &
         nohup x11vnc -display :99 -forever -shared -passwd "$VNC_PASS" -listen 127.0.0.1 -rfbport 5900 > /tmp/cap/vnc.log 2>&1 &
         nohup websockify --web /usr/share/novnc 6080 127.0.0.1:5900 > /tmp/cap/novnc.log 2>&1 &
         nohup /tmp/cloudflared tunnel --url http://127.0.0.1:6080 > /tmp/cap/cf.log 2>&1 &
-        sleep 10
-        URL=$(grep -Eo "https://[a-z0-9-]+\.trycloudflare\.com" /tmp/cap/cf.log | head -1)
+        for i in $(seq 1 30); do
+          URL=$(python3 -c "import re; s=open("/tmp/cap/cf.log").read(); m=re.findall(r"https://[a-z0-9-]+\.trycloudflare\.com", s); print(m[0] if m else "")")
+          [ -n "$URL" ] && break
+          sleep 3
+        done
         echo "NOVNC_URL=$URL" >> $GITHUB_ENV
-        python3 -c 'import json,os,urllib.request; b="远程桌面网址: **"+os.environ.get("NOVNC_URL","")+"**\n\nVNC密码找搭建者获取。打开点Connect输密码，模拟器后台启动中。"; r=urllib.request.Request("https://api.github.com/repos/${{ github.repository }}/issues/1",data=json.dumps({"body":b}).encode(),method="PATCH",headers={"Authorization":"token "+os.environ["GH_TOKEN"],"Content-Type":"application/json"}); urllib.request.urlopen(r)' || true
-    - name: Install Android 16 image
+        echo "found url: $URL"
+        python3 -c 'import json,os,urllib.request; b="**远程桌面网址**: **" + os.environ.get("NOVNC_URL","") + "**\n\nVNC 密码: 找搭建者获取。\n正在启动 Android 13 模拟器..."; r=urllib.request.Request("https://api.github.com/repos/z193274796-cloud/vivo-capture-work/issues/1",data=json.dumps({"body":b}).encode(),method="PATCH",headers={"Authorization":"token "+os.environ["GH_TOKEN"],"Content-Type":"application/json"}); urllib.request.urlopen(r)' || true
+    - name: Install Android 13 (API 33) image
       run: |
         SDK="${ANDROID_HOME}"
         yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-        API_PKG="system-images;android-36;google_apis;x86_64"
-        "$SDK/cmdline-tools/latest/bin/sdkmanager" "$API_PKG"
-        echo no | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n vivo -k "$API_PKG" --force
-    - name: Boot emulator with timeout
+        "$SDK/cmdline-tools/latest/bin/sdkmanager" "system-images;android-33;google_apis;x86_64"
+        echo no | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n vivo -k "system-images;android-33;google_apis;x86_64" --force
+    - name: Boot emulator and report live diagnostics
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         export DISPLAY=:99
-        nohup "$ANDROID_HOME/emulator/emulator" -avd vivo -no-audio -no-boot-anim -gpu swiftshader_indirect -window-size 420,760 -writable-system > /tmp/cap/emu.log 2>&1 &
-        timeout 45 adb wait-for-device || true
-        for i in $(seq 1 60); do
-          B=$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")
-          [ "$B" = "1" ] && break
-          sleep 5
+        ls -la /dev/kvm || true
+        nohup "$ANDROID_HOME/emulator/emulator" -avd vivo -no-audio -no-boot-anim -gpu swiftshader_indirect -cores 4 -memory 3072 -writable-system > /tmp/cap/emu.log 2>&1 &
+        for i in $(seq 1 20); do
+          sleep 10
+          STATE=$(timeout 8 adb get-state 2>&1 | tr "\n" " ")
+          BOOT=$(timeout 8 adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r\n")
+          echo "[$i] state=$STATE boot=$BOOT"
+          if [ "$BOOT" = "1" ]; then break; fi
         done
-        echo "BOOTED=$B"
-        timeout 20 adb shell settings put global device_provisioned 1 || true
-        timeout 20 adb shell settings put secure user_setup_complete 1 || true
-        timeout 20 adb shell wm size 540x960 || true
-        timeout 20 adb shell wm density 240 || true
-    - name: Install mitmproxy CA into system and conscrypt APEX
+        tail -n 40 /tmp/cap/emu.log > /tmp/emu_tail.txt
+        python3 -c 'import json,os,urllib.request; b="state: " + os.environ.get("ST","") + "\n\n```\n" + open("/tmp/emu_tail.txt").read()[-3000:] + "\n```"; r=urllib.request.Request("https://api.github.com/repos/z193274796-cloud/vivo-capture-work/issues/1",data=json.dumps({"body":b}).encode(),method="PATCH",headers={"Authorization":"token "+os.environ["GH_TOKEN"],"Content-Type":"application/json"}); urllib.request.urlopen(r)' || true
+    - name: Install CA cert and configure proxy
       run: |
+        timeout 15 adb shell settings put global device_provisioned 1 || true
+        timeout 15 adb shell settings put secure user_setup_complete 1 || true
         CERT=/tmp/mitm/mitmproxy-ca-cert.pem
         HASH=$(openssl x509 -inform PEM -subject_hash_old -in "$CERT" | head -1)
         mkdir -p /tmp/cacerts
@@ -84,35 +81,22 @@ jobs:
         cp "$CERT" /tmp/cacerts/${HASH}.0
         timeout 30 adb root || true
         sleep 5
-        timeout 30 adb push /tmp/cacerts /data/local/tmp/cacerts > /dev/null
-        for DIR in /system/etc/security/cacerts /apex/com.android.conscrypt/cacerts; do
-          timeout 20 adb shell "mount -t tmpfs -o rw,mode=755 tmpfs $DIR && cp /data/local/tmp/cacerts/* $DIR/ && chmod 644 $DIR/*" || true
-        done
+        timeout 30 adb push /tmp/cacerts /data/local/tmp/cacerts > /dev/null || true
+        timeout 20 adb shell "mount -t tmpfs -o rw,mode=755 tmpfs /system/etc/security/cacerts && cp /data/local/tmp/cacerts/* /system/etc/security/cacerts/ && chmod 644 /system/etc/security/cacerts/*" || true
         timeout 20 adb shell settings put global http_proxy 10.0.2.2:8080 || true
-        timeout 20 adb shell settings put global device_provisioned 1 || true
-        timeout 20 adb shell settings put secure user_setup_complete 1 || true
         timeout 20 adb shell input keyevent 82 || true
-        timeout 20 adb shell input keyevent 3 || true
         timeout 20 adb shell am start -a android.intent.action.VIEW -d "https://m.baidu.com/s?word=vivo%E9%92%B1%E5%8C%85%20apk%E4%B8%8B%E8%BD%BD" || true
-    - name: Mark ready on Issue and keep alive
+    - name: Ready on Issue and keep alive
       env:
         MINUTES: ${{ inputs.minutes }}
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
-        python3 -c 'import json,os,urllib.request; b="**模拟器与证书已就绪，请立即操作！**\n\n- 远程桌面网址: **"+os.environ.get("NOVNC_URL","")+"**\n- VNC密码找搭建者获取\n- 浏览器搜 vivo钱包 apk 下载安装。"; r=urllib.request.Request("https://api.github.com/repos/${{ github.repository }}/issues/1",data=json.dumps({"body":b}).encode(),method="PATCH",headers={"Authorization":"token "+os.environ["GH_TOKEN"],"Content-Type":"application/json"}); urllib.request.urlopen(r)' || true
-        for i in $(seq 1 "$MINUTES"); do sleep 60; echo "captured ${i} min, flows bytes: $(stat -c%s /tmp/cap/capture.flows 2>/dev/null || echo 0)"; done
-    - name: Summarize capture
-      if: ${{ always() }}
-      run: |
-        python3 -c 'from mitmproxy import io; out=[]; f=open("/tmp/cap/capture.flows","rb"); [out.append("=== %s %s\nH: %s\nB: %s\nR: %s" % (fl.request.method, fl.request.pretty_url, dict(fl.request.headers), (fl.request.get_text() or "")[:3000], (fl.response.text or "")[:3000] if fl.response else "")) for fl in io.FlowReader(f).stream() if getattr(fl,"type","")=="http" and ("vivo" in fl.request.host or "bbk" in fl.request.host)]; open("/tmp/cap/vivo_requests_summary.txt","w").write("\n\n".join(out))' || true
-        timeout 15 adb emu kill || true
-        sleep 5
-    - name: Upload artifacts
+        python3 -c 'import json,os,urllib.request; b="**模拟器与证书流程已执行完！立即打开远程桌面操作**\n\n- 网址: **" + os.environ.get("NOVNC_URL","") + "**\n- 密码: 找搭建者\n- 如模拟器窗口未显示，在桌面右键打开终端运行: DISPLAY=:99 $ANDROID_HOME/emulator/emulator -avd vivo -no-audio -gpu swiftshader_indirect -http-proxy http://127.0.0.1:8080 &"; r=urllib.request.Request("https://api.github.com/repos/z193274796-cloud/vivo-capture-work/issues/1",data=json.dumps({"body":b}).encode(),method="PATCH",headers={"Authorization":"token "+os.environ["GH_TOKEN"],"Content-Type":"application/json"}); urllib.request.urlopen(r)' || true
+        for i in $(seq 1 "$MINUTES"); do sleep 60; echo "min $i flows=$(stat -c%s /tmp/cap/capture.flows 2>/dev/null || echo 0)"; done
+    - name: Upload capture
       if: ${{ always() }}
       uses: actions/upload-artifact@v4
       with:
         name: vivo-flows
-        path: |-
-          /tmp/cap/capture.flows
-          /tmp/cap/vivo_requests_summary.txt
+        path: /tmp/cap/capture.flows
         retention-days: 3

@@ -6,10 +6,6 @@ name: vivo-wallet-capture
         description: '模拟器保持在线多少分钟供你抓包(默认60)'
         required: true
         default: '60'
-      apk_url:
-        description: '可选：vivo钱包APK直链(留空则在模拟器浏览器里手动下载)'
-        required: false
-        default: ''
       proxy:
         description: '可选：国内上游代理 http://user:pass@ip:port (留空直连美国机房IP)'
         required: false
@@ -20,133 +16,107 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
-      - name: Install desktop, tunnel and mitmproxy tools
+      - name: Install tools
         run: |
-          sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb openbox x11vnc novnc websockify xterm net-tools
-          python3 -m pip install --quiet mitmproxy
-          mkdir -p /tmp/cap /tmp/tunnel
           echo "$ANDROID_HOME/platform-tools" >> $GITHUB_PATH
           echo "$ANDROID_HOME/emulator" >> $GITHUB_PATH
           echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> $GITHUB_ENV
-          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/tunnel/cloudflared
-          chmod +x /tmp/tunnel/cloudflared
-          ls -l /dev/kvm || true
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb openbox x11vnc novnc websockify xterm
+          python3 -m pip install --quiet mitmproxy
+          mkdir -p /tmp/cap
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
+          chmod +x /tmp/cloudflared
 
-      - name: Install Android 10 (API 29 google_apis, rootable) system image
-        run: |
-          export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          export PATH="$ANDROID_SDK_ROOT/platform-tools:$ANDROID_SDK_ROOT/emulator:$PATH"
-          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "system-images;android-29;google_apis;x86_64" "platform-tools"
-          echo no | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/avdmanager" create avd -n vivo -k "system-images;android-29;google_apis;x86_64" --force
-
-      - name: Start mitmproxy and VNC desktop
+      - name: Start mitmproxy, VNC and expose noVNC early
         env:
           UPSTREAM_PROXY: ${{ inputs.proxy }}
           VNC_PASS: ${{ secrets.VNC_PASS }}
         run: |
-          export DISPLAY=:99
           if [ -n "$UPSTREAM_PROXY" ]; then
             nohup mitmdump -w /tmp/cap/capture.flows --set confdir=/tmp/mitm --mode "upstream:$UPSTREAM_PROXY" --listen-host 0.0.0.0 --listen-port 8080 > /tmp/cap/mitm.log 2>&1 &
           else
             nohup mitmdump -w /tmp/cap/capture.flows --set confdir=/tmp/mitm --listen-host 0.0.0.0 --listen-port 8080 > /tmp/cap/mitm.log 2>&1 &
           fi
-          sleep 4
-          ls -l /tmp/mitm/
-
+          sleep 3
           nohup Xvfb :99 -screen 0 1280x800x24 > /tmp/cap/xvfb.log 2>&1 &
           sleep 2
-          nohup openbox > /tmp/cap/openbox.log 2>&1 &
-          nohup xterm -geometry 100x25+10+10 > /tmp/cap/xterm.log 2>&1 &
+          DISPLAY=:99 nohup openbox > /tmp/cap/openbox.log 2>&1 &
+          DISPLAY=:99 nohup xterm -geometry 100x25+10+10 > /tmp/cap/xterm.log 2>&1 &
           nohup x11vnc -display :99 -forever -shared -passwd "$VNC_PASS" -listen 127.0.0.1 -rfbport 5900 > /tmp/cap/vnc.log 2>&1 &
           nohup websockify --web /usr/share/novnc 6080 127.0.0.1:5900 > /tmp/cap/novnc.log 2>&1 &
+          nohup /tmp/cloudflared tunnel --url http://127.0.0.1:6080 > /tmp/cap/cf.log 2>&1 &
+          sleep 10
+          URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/cap/cf.log | head -1)
+          echo "NOVNC_URL=$URL" >> $GITHUB_ENV
+          {
+            echo "## 远程操作入口（模拟器正在后台启动，请稍候画面出现）"
+            echo ""
+            echo "- **网址**：$URL"
+            echo "- **VNC 密码**：你仓库 Secret 里的 \`VNC_PASS\`（由搭建者发给你）"
+            echo "- 打开链接后点左侧 **Connect**，输入密码即可看到桌面（模拟器窗口会自动出现在桌面上，黑屏期间请耐心等 1~3 分钟）。"
+            echo "- 如果桌面上没看到模拟器窗口，在桌面空白处点右键 → \`Applications\` → \`Terminal emulator\` 打开终端，输入下面命令并回车即可把模拟器窗口拉出来："
+            echo ""
+            echo "\`\`\`bash"
+            echo "DISPLAY=:99 emulator -avd vivo -no-audio -no-boot-anim -gpu swiftshader_indirect -window-size 420,760 -writable-system &"
+            echo "\`\`\`"
+          } >> $GITHUB_STEP_SUMMARY
 
-      - name: Boot Android emulator with HTTPS proxy
+      - name: Install Android 16 image (fallback to Android 13)
+        run: |
+          SDK="${ANDROID_HOME}"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          API_PKG="system-images;android-36;google_apis;x86_64"
+          if "$SDK/cmdline-tools/latest/bin/sdkmanager" "$API_PKG"; then
+            echo "Using Android 16 (API 36)"
+          else
+            API_PKG="system-images;android-33;google_apis;x86_64"
+            "$SDK/cmdline-tools/latest/bin/sdkmanager" "$API_PKG"
+            echo "Fallback to Android 13 (API 33)"
+          fi
+          echo no | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n vivo -k "$API_PKG" --force
+
+      - name: Boot emulator with timeout
         run: |
           export DISPLAY=:99
-          export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          export PATH="$ANDROID_SDK_ROOT/platform-tools:$ANDROID_SDK_ROOT/emulator:$PATH"
-          nohup "$ANDROID_SDK_ROOT/emulator/emulator" -avd vivo \
-            -no-audio -no-snapshot-save -gpu swiftshader_indirect -skin 540x960 \
-            -http-proxy http://127.0.0.1:8080 \
-            -dns-server 223.5.5.5,8.8.8.8 \
-            -build-prop ro.product.brand=vivo \
-            -build-prop ro.product.manufacturer=vivo \
-            -build-prop ro.product.model=V2049A \
+          nohup "$ANDROID_HOME/emulator/emulator" -avd vivo \
+            -no-audio -no-boot-anim -gpu swiftshader_indirect -window-size 420,760 -writable-system \
             > /tmp/cap/emu.log 2>&1 &
-          adb wait-for-device
-          for i in $(seq 1 120); do
-            B=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
-            [ "$B" = "1" ] && break
+          timeout 45 adb wait-for-device || true
+          BOOTED=0
+          for i in $(seq 1 72); do
+            B=$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
+            if [ "$B" = "1" ]; then BOOTED=1; break; fi
             sleep 5
           done
-          echo "boot_completed=$B"
-          adb shell settings put global http_proxy 10.0.2.2:8080
+          echo "BOOTED=$BOOTED"
+          tail -n 30 /tmp/cap/emu.log
+          timeout 20 adb shell settings put global device_provisioned 1 || true
+          timeout 20 adb shell settings put secure user_setup_complete 1 || true
+          timeout 20 adb shell wm size 540x960 || true
+          timeout 20 adb shell wm density 240 || true
 
-      - name: Install mitmproxy CA via tmpfs cacerts overlay (no dm-verity issue)
+      - name: Install mitmproxy CA into system and conscrypt APEX (Android 14+ support)
         run: |
           CERT=/tmp/mitm/mitmproxy-ca-cert.pem
           HASH=$(openssl x509 -inform PEM -subject_hash_old -in "$CERT" | head -1)
           mkdir -p /tmp/cacerts
-          cp /tmp/mitm/mitmproxy-ca-cert.pem /tmp/cacerts/${HASH}.0
-          adb root
-          sleep 4
-          adb wait-for-device
-          adb pull /system/etc/security/cacerts /tmp/orig_cacerts > /dev/null 2>&1 || true
-          cp /tmp/orig_cacerts/* /tmp/cacerts/ 2>/dev/null || true
-          adb push /tmp/cacerts /data/local/tmp/cacerts > /dev/null
-          adb shell "su 0 mount -t tmpfs tmpfs /system/etc/security/cacerts" 2>/dev/null || adb shell "mount -t tmpfs tmpfs /system/etc/security/cacerts"
-          adb shell "cp /data/local/tmp/cacerts/* /system/etc/security/cacerts/"
-          adb shell "chmod 644 /system/etc/security/cacerts/*"
-          adb shell "stop; start" || true
-          adb wait-for-device
-          for i in $(seq 1 60); do
-            B=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
-            [ "$B" = "1" ] && break
-            sleep 5
+          timeout 20 adb pull /system/etc/security/cacerts/. /tmp/cacerts/ > /dev/null 2>&1 || true
+          cp "$CERT" /tmp/cacerts/${HASH}.0
+          timeout 30 adb root || true
+          sleep 5
+          timeout 30 adb push /tmp/cacerts /data/local/tmp/cacerts > /dev/null
+          for DIR in /system/etc/security/cacerts /apex/com.android.conscrypt/cacerts; do
+            timeout 20 adb shell "mount -t tmpfs -o rw,mode=755 tmpfs $DIR && cp /data/local/tmp/cacerts/* $DIR/ && chmod 644 $DIR/* && chcon u:object_r:system_file:s0 $DIR/* 2>/dev/null || true" || true
           done
-          sleep 10
-          adb shell settings put global http_proxy 10.0.2.2:8080
-          echo "=== Test HTTPS decryption through proxy ==="
-          adb shell "curl -s -o /dev/null -w '%{http_code}\n' https://www.vivo.com.cn" || true
-
-      - name: Optionally install wallet APK directly
-        env:
-          APK_URL: ${{ inputs.apk_url }}
-        run: |
-          if [ -n "$APK_URL" ]; then
-            curl -fL --retry 2 -A "Mozilla/5.0" -o /tmp/wallet.apk "$APK_URL"
-            adb install -r /tmp/wallet.apk
-          else
-            echo "No apk_url provided. Download it inside emulator Chrome/browser."
-          fi
-
-      - name: Expose noVNC via temporary tunnel
-        run: |
-          nohup /tmp/tunnel/cloudflared tunnel --url http://127.0.0.1:6080 > /tmp/cap/cf.log 2>&1 &
-          sleep 10
-          URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/cap/cf.log | head -1)
-          {
-            echo "## 模拟器已启动，远程操作入口"
-            echo ""
-            echo "1. 浏览器打开下面这个临时链接："
-            echo ""
-            echo "   **$URL**"
-            echo ""
-            echo "2. 打开后点左侧 **Connect**，**Password** 输入仓库 Secret 里设置的 VNC_PASS（由我生成，发给你）。"
-            echo "3. 桌面里点击模拟器图标（或在桌面 xterm 窗口里输入下面命令拉起模拟器窗口）："
-            echo ""
-            echo "   \`\`\`bash"
-            echo "   export ANDROID_HOME=/usr/local/lib/android/sdk DISPLAY=:99"
-            echo "   \$ANDROID_HOME/emulator/emulator -avd vivo -no-audio -gpu swiftshader_indirect -skin 540x960 -http-proxy http://127.0.0.1:8080 -dns-server 223.5.5.5"
-            echo "   \`\`\`"
-            echo ""
-            echo "   > 如果看不到模拟器画面：进入桌面后在空白处右键 → Open Terminal (xterm)，输入 \`adb shell input keyevent 3\` 或运行上面的 emulator 命令挂载窗口。"
-            echo "4. 在模拟器 Chrome 浏览器里访问 https://www.139y.com/android/512949.html 或百度搜「vivo钱包 apk」下载安装钱包（APK 已走 mitm 代理，证书已装系统级）。"
-            echo "5. 登录后完整操作「天天领会员」：进入活动 → 领任务 → 浏览/等待 → 领取时长 → 查看兑换页。下载任务可点「去下载」并观察。"
-          } >> $GITHUB_STEP_SUMMARY
-          echo "NOVNC_URL=$URL" >> $GITHUB_ENV
+          timeout 20 adb shell settings put global http_proxy 10.0.2.2:8080 || true
+          timeout 20 adb shell settings put global device_provisioned 1 || true
+          timeout 20 adb shell settings put secure user_setup_complete 1 || true
+          timeout 20 adb shell input keyevent 82 || true
+          timeout 20 adb shell input keyevent 3 || true
+          # Open a browser to vivo wallet download page
+          timeout 20 adb shell am start -a android.intent.action.VIEW -d "https://m.baidu.com/s?word=vivo%E9%92%B1%E5%8C%85%20apk%E4%B8%8B%E8%BD%BD" || true
+          ls -la /tmp/mitm/
 
       - name: Keep session alive for manual capture
         env:
@@ -154,21 +124,22 @@ jobs:
         run: |
           for i in $(seq 1 "$MINUTES"); do
             sleep 60
-            if [ $((i % 5)) -eq 0 ]; then echo "captured elapsed ${i} min, flows size: $(stat -c%s /tmp/cap/capture.flows 2>/dev/null || echo 0)"; fi
+            echo "captured ${i} min, flows bytes: $(stat -c%s /tmp/cap/capture.flows 2>/dev/null || echo 0)"
           done
 
-      - name: Collect flow summary and close
+      - name: Summarize and upload capture
         if: always()
         run: |
-          python3 -c "from mitmproxy import io; out=[]; f=open('/tmp/cap/capture.flows','rb'); [out.append('=== %s %s\\nH: %s\\nB: %s\\nR: %s' % (fl.request.method, fl.request.pretty_url, dict(fl.request.headers), (fl.request.get_text() or '')[:3000], (fl.response.text or '')[:3000] if fl.response else '')) for fl in io.FlowReader(f).stream() if getattr(fl,'type','')=='http' and 'vivo' in fl.request.host]; open('/tmp/cap/vivo_requests_summary.txt','w').write('\\n\\n'.join(out))" || true
-          adb emu kill || true
+          python3 -c "from mitmproxy import io; out=[]; f=open('/tmp/cap/capture.flows','rb'); [out.append('=== %s %s\\nH: %s\\nB: %s\\nR: %s' % (fl.request.method, fl.request.pretty_url, dict(fl.request.headers), (fl.request.get_text() or '')[:3000], (fl.response.text or '')[:3000] if fl.response else '')) for fl in io.FlowReader(f).stream() if getattr(fl,'type','')=='http' and ('vivo' in fl.request.host or 'bbk' in fl.request.host)]; open('/tmp/cap/vivo_requests_summary.txt','w').write('\\n\\n'.join(out))" || true
+          timeout 15 adb emu kill || true
           sleep 5
+          ls -lh /tmp/cap/ || true
 
-      - name: Upload capture results
+      - name: Upload artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: vivo-flows-${{ github.run_id }}
+          name: vivo-flows
           path: |
             /tmp/cap/capture.flows
             /tmp/cap/vivo_requests_summary.txt

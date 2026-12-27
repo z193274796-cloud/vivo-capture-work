@@ -70,7 +70,10 @@ jobs:
     - name: Keep alive
       env:
         DURATION_MIN: ${{ inputs.minutes }}
-      run: bash scripts/keepalive.sh
+        PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
+      run: |-
+        nohup bash scripts/adb-watcher.sh > /tmp/watcher.log 2>&1 &
+        bash scripts/keepalive.sh
     - name: Teardown and upload capture
       if: ${{ always() }}
       run: |

@@ -30,7 +30,7 @@ docker run -d \
   --name "$CONTAINER" \
   --device /dev/kvm \
   --shm-size 2g \
-  -p 6080:6080 \
+  -p 6080:6080 -p 15555:5555 \
   -e "EMULATOR_DEVICE=${DEVICE}" \
   -e "WEB_VNC=true" \
   -v android-data:/home/androidusr \

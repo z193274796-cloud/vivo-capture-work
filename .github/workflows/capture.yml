@@ -13,6 +13,7 @@ name: vivo-wallet-capture
 
 permissions:
   contents: write
+  issues: write
 
 jobs:
   capture:
@@ -33,10 +34,11 @@ jobs:
           curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
           chmod +x /tmp/cloudflared
 
-      - name: Start mitmproxy, VNC and expose noVNC early
+      - name: Start mitmproxy, VNC and publish URL to Issue
         env:
           UPSTREAM_PROXY: ${{ inputs.proxy }}
           VNC_PASS: ${{ secrets.VNC_PASS }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if [ -n "$UPSTREAM_PROXY" ]; then
             nohup mitmdump -w /tmp/cap/capture.flows --set confdir=/tmp/mitm --mode "upstream:$UPSTREAM_PROXY" --listen-host 0.0.0.0 --listen-port 8080 > /tmp/cap/mitm.log 2>&1 &
@@ -54,33 +56,25 @@ jobs:
           sleep 10
           URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/cap/cf.log | head -1)
           echo "NOVNC_URL=$URL" >> $GITHUB_ENV
-          python3 -c "import json; open('/tmp/body.json','w').write(json.dumps({'body':'NOVNC 网址: $URL\n\nVNC 密码: (搭建者提供)'}))"
-          curl -s -X PATCH -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" -H "Content-Type: application/json" -d @/tmp/body.json https://api.github.com/repos/z193274796-cloud/vivo-capture-work/issues/1 || true
-          {
-            echo "## 远程操作入口（模拟器正在后台启动，请稍候画面出现）"
-            echo ""
-            echo "- **网址**：$URL"
-            echo "- **VNC 密码**：你仓库 Secret 里的 \`VNC_PASS\`（由搭建者发给你）"
-            echo "- 打开链接后点左侧 **Connect**，输入密码即可看到桌面（模拟器窗口会自动出现在桌面上，黑屏期间请耐心等 1~3 分钟）。"
-            echo "- 如果桌面上没看到模拟器窗口，在桌面空白处点右键 → \`Applications\` → \`Terminal emulator\` 打开终端，输入下面命令并回车即可把模拟器窗口拉出来："
-            echo ""
-            echo "\`\`\`bash"
-            echo "DISPLAY=:99 emulator -avd vivo -no-audio -no-boot-anim -gpu swiftshader_indirect -window-size 420,760 -writable-system &"
-            echo "\`\`\`"
-          } >> $GITHUB_STEP_SUMMARY
+          cat > /tmp/update_issue.py <<'PYEOF'
+import json, os, urllib.request
+url = os.environ.get("NOVNC_URL", "")
+body = "远程桌面网址: **" + url + "**\n\nVNC 密码由搭建者提供。\n打开后点 Connect -> 输入密码。模拟器正在后台启动，请稍候画面出现。"
+req = urllib.request.Request(os.environ["ISSUE_API"], data=json.dumps({"body": body}).encode(), method="PATCH", headers={"Authorization": "token " + os.environ["GH_TOKEN"], "Content-Type": "application/json"})
+try:
+    urllib.request.urlopen(req)
+    print("issue updated")
+except Exception as e:
+    print("issue update failed", e)
+PYEOF
+          ISSUE_API="https://api.github.com/repos/${{ github.repository }}/issues/1" GH_TOKEN="$GH_TOKEN" python3 /tmp/update_issue.py || true
 
-      - name: Install Android 16 image (fallback to Android 13)
+      - name: Install Android 16 image
         run: |
           SDK="${ANDROID_HOME}"
           yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           API_PKG="system-images;android-36;google_apis;x86_64"
-          if "$SDK/cmdline-tools/latest/bin/sdkmanager" "$API_PKG"; then
-            echo "Using Android 16 (API 36)"
-          else
-            API_PKG="system-images;android-33;google_apis;x86_64"
-            "$SDK/cmdline-tools/latest/bin/sdkmanager" "$API_PKG"
-            echo "Fallback to Android 13 (API 33)"
-          fi
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" "$API_PKG"
           echo no | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n vivo -k "$API_PKG" --force
 
       - name: Boot emulator with timeout
@@ -97,13 +91,12 @@ jobs:
             sleep 5
           done
           echo "BOOTED=$BOOTED"
-          tail -n 30 /tmp/cap/emu.log
           timeout 20 adb shell settings put global device_provisioned 1 || true
           timeout 20 adb shell settings put secure user_setup_complete 1 || true
           timeout 20 adb shell wm size 540x960 || true
           timeout 20 adb shell wm density 240 || true
 
-      - name: Install mitmproxy CA into system and conscrypt APEX (Android 14+ support)
+      - name: Install mitmproxy CA into system and conscrypt APEX
         run: |
           CERT=/tmp/mitm/mitmproxy-ca-cert.pem
           HASH=$(openssl x509 -inform PEM -subject_hash_old -in "$CERT" | head -1)
@@ -121,28 +114,34 @@ jobs:
           timeout 20 adb shell settings put secure user_setup_complete 1 || true
           timeout 20 adb shell input keyevent 82 || true
           timeout 20 adb shell input keyevent 3 || true
-          # Open a browser to vivo wallet download page
           timeout 20 adb shell am start -a android.intent.action.VIEW -d "https://m.baidu.com/s?word=vivo%E9%92%B1%E5%8C%85%20apk%E4%B8%8B%E8%BD%BD" || true
-          ls -la /tmp/mitm/
 
-      - name: Keep session alive for manual capture
+      - name: Mark ready on Issue and keep alive
         env:
-          MINUTES: {{ inputs.minutes }}
+          MINUTES: ${{ inputs.minutes }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          python3 -c "import json; open('/tmp/body2.json','w').write(json.dumps({'body':'**模拟器与证书已就绪，请立即进入抓包！**\n\n- 远程桌面网址: ' + '$NOVNC_URL' + '\n- 密码由搭建者提供\n- 当前直连模式；在模拟器内浏览器搜 vivo钱包 下载安装。'}))"
-          curl -s -X PATCH -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" -H "Content-Type: application/json" -d @/tmp/body2.json https://api.github.com/repos/z193274796-cloud/vivo-capture-work/issues/1 || true
+          cat > /tmp/update_ready.py <<'PYEOF'
+import json, os, urllib.request
+body = "**模拟器与抓包证书已就绪，请立即操作！**\n\n- 远程桌面网址: **" + os.environ.get("NOVNC_URL","") + "**\n- VNC 密码由搭建者提供\n- 在模拟器桌面打开浏览器搜索 vivo钱包 apk 下载安装（或看桌面已拉起的百度页面）。\n- 操作「天天领会员」后告诉我，我会帮你导出抓包文件分析。"
+req = urllib.request.Request("https://api.github.com/repos/${{ github.repository }}/issues/1", data=json.dumps({"body": body}).encode(), method="PATCH", headers={"Authorization": "token " + os.environ["GH_TOKEN"], "Content-Type": "application/json"})
+try:
+    urllib.request.urlopen(req)
+except Exception as e:
+    print(e)
+PYEOF
+          python3 /tmp/update_ready.py || true
           for i in $(seq 1 "$MINUTES"); do
             sleep 60
             echo "captured ${i} min, flows bytes: $(stat -c%s /tmp/cap/capture.flows 2>/dev/null || echo 0)"
           done
 
-      - name: Summarize and upload capture
+      - name: Summarize capture
         if: always()
         run: |
           python3 -c "from mitmproxy import io; out=[]; f=open('/tmp/cap/capture.flows','rb'); [out.append('=== %s %s\\nH: %s\\nB: %s\\nR: %s' % (fl.request.method, fl.request.pretty_url, dict(fl.request.headers), (fl.request.get_text() or '')[:3000], (fl.response.text or '')[:3000] if fl.response else '')) for fl in io.FlowReader(f).stream() if getattr(fl,'type','')=='http' and ('vivo' in fl.request.host or 'bbk' in fl.request.host)]; open('/tmp/cap/vivo_requests_summary.txt','w').write('\\n\\n'.join(out))" || true
           timeout 15 adb emu kill || true
           sleep 5
-          ls -lh /tmp/cap/ || true
 
       - name: Upload artifacts
         if: always()

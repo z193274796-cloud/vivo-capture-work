@@ -2,59 +2,80 @@ name: vivo-wallet-capture
 'on':
   workflow_dispatch:
     inputs:
+      android:
+        description: Android version
+        required: true
+        default: '11.0'
+        type: choice
+        options:
+        - '9.0'
+        - '10.0'
+        - '11.0'
+        - '12.0'
+        - '13.0'
+        - '14.0'
       minutes:
-        description: minutes
+        description: minutes online
         required: true
         default: '60'
+      proxy:
+        description: optional upstream proxy
+        required: false
+        default: ''
+permissions:
+  contents: read
+  issues: write
 jobs:
-  capture:
+  phone:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
     - uses: actions/checkout@v4
-    - name: Install tools
-      run: |
-        sudo apt-get update -qq
-        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb openbox x11vnc novnc websockify xterm libpulse0 libasound2t64
-        python3 -m pip install --quiet mitmproxy
-        mkdir -p /tmp/cap
-        curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
-        chmod +x /tmp/cloudflared
-    - name: Install Android 13 image and write AVD
-      run: |
-        export ANDROID_SDK_HOME="$HOME"
-        export ANDROID_AVD_HOME="/tmp/avd"
-        echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> $GITHUB_ENV
-        SDK="${ANDROID_HOME}"
-        yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-        "$SDK/cmdline-tools/latest/bin/sdkmanager" "system-images;android-33;google_apis;x86_64"
-        mkdir -p "/tmp/avd/vivo.avd"
-        # Standard avdmanager format uses relative path from AVD content dir: ../../../system-images/... or ../../system-images? Actually avdmanager writes:
-        # image.sysdir.1 = ../../system-images/android-33/google_apis/x86_64/ (from ~/.android/avd/vivo.avd up two -> ~/.android, wrong!)
-        # avdmanager standard value is absolute path OR relative to SDK root with avd config path resolution. Best: use avdmanager WITH JAVA_HOME set, then inspect what it writes!
-        which java || true
-        ls "$SDK/cmdline-tools/latest/bin/avdmanager"
-        JAVA_HOME=$(dirname $(dirname $(readlink -f $(which java)))) "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n vivo -k "system-images;android-33;google_apis;x86_64" --force --device "pixel_5" || true
-        echo "=== find avd files anywhere ==="
-        find /home/runner -name "config.ini" 2>/dev/null | xargs -r ls -la
-        echo "=== content ==="
-        find /home/runner -name "config.ini" 2>/dev/null | head -n 1 | xargs -r cat
-
-        df -h /tmp "$HOME"
-    - name: Run capture session
+    - name: 'Preflight: check KVM and free disk'
+      run: bash scripts/preflight.sh
+    - name: Boot Android container
       env:
-        VNC_PASS: ${{ secrets.VNC_PASS }}
-        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        MINUTES: ${{ inputs.minutes }}
-        PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
-        ANDROID_AVD_HOME: /tmp/avd
+        ANDROID_VERSION: ${{ inputs.android }}
+        DEVICE: Samsung Galaxy S10
+        APK_URL: ''
+      run: bash scripts/boot-android.sh
+    - name: Start mitmproxy and install CA
+      env:
+        UPSTREAM_PROXY: ${{ inputs.proxy }}
       run: |
-        bash scripts/run_capture.sh
-        for i in $(seq 1 "$MINUTES"); do sleep 60; echo "min $i flows=$(stat -c%s /tmp/cap/capture.flows 2>/dev/null || echo 0)"; done
-    - name: Upload capture
+        python3 -m pip install --quiet mitmproxy
+        mkdir -p /tmp/mitm /tmp/cap
+        if [ -n "$UPSTREAM_PROXY" ]; then
+          nohup mitmdump -w /tmp/cap/capture.flows --set confdir=/tmp/mitm --mode "upstream:$UPSTREAM_PROXY" --listen-host 0.0.0.0 --listen-port 8080 > /tmp/cap/mitm.log 2>&1 &
+        else
+          nohup mitmdump -w /tmp/cap/capture.flows --set confdir=/tmp/mitm --listen-host 0.0.0.0 --listen-port 8080 > /tmp/cap/mitm.log 2>&1 &
+        fi
+        sleep 5
+        bash scripts/capture-extra.sh
+    - name: Expose tunnel and publish URL to Issue
+      env:
+        TUNNEL: cloudflared
+        PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
+      run: |
+        bash scripts/tunnel.sh
+        URL=$(cat /tmp/phone-url)
+        echo "NOVNC_URL=$URL" >> $GITHUB_ENV
+        python3 scripts/post_issue.py /tmp/phone-url
+    - name: Keep alive
+      env:
+        DURATION_MIN: ${{ inputs.minutes }}
+      run: bash scripts/keepalive.sh
+    - name: Teardown and upload capture
+      if: ${{ always() }}
+      run: |
+        bash scripts/teardown.sh || true
+        python3 -c 'from mitmproxy import io; out=[]; f=open("/tmp/cap/capture.flows","rb"); [out.append("=== %s %s\nH: %s\nB: %s\nR: %s" % (fl.request.method, fl.request.pretty_url, dict(fl.request.headers), (fl.request.get_text() or "")[:3000], (fl.response.text or "")[:3000] if fl.response else "")) for fl in io.FlowReader(f).stream() if getattr(fl,"type","")=="http" and ("vivo" in fl.request.host or "bbk" in fl.request.host)]; open("/tmp/cap/vivo_requests_summary.txt","w").write("\n\n".join(out))' || true
+    - name: Upload artifact
       if: ${{ always() }}
       uses: actions/upload-artifact@v4
       with:
         name: vivo-flows
-        path: /tmp/cap/capture.flows
-        retention-days: 3
+        path: |-
+          /tmp/cap/capture.flows
+          /tmp/cap/vivo_requests_summary.txt
+        retention-days: 1

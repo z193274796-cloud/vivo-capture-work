@@ -19,6 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 150
     steps:
+      - uses: actions/checkout@v4
+
       - name: Install tools
         run: |
           echo "$ANDROID_HOME/platform-tools" >> $GITHUB_PATH
@@ -53,9 +55,8 @@ jobs:
           URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/cap/cf.log | head -1)
           echo "NOVNC_URL=$URL" >> $GITHUB_ENV
           echo "$URL" > novnc_url.txt
-          git config user.name "github-actions[bot]"
-          git config user.email "actions@github.com"
-          git remote set-url origin https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git
+          git -C /tmp/clone_repo config user.name "github-actions[bot]"
+          git -C /tmp/clone_repo config user.email "actions@github.com"
           git clone -q https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git /tmp/clone_repo
           cp novnc_url.txt /tmp/clone_repo/novnc_url.txt
           (cd /tmp/clone_repo && git add novnc_url.txt && git commit -qm "publish novnc url" && git push -q origin HEAD:main) || true

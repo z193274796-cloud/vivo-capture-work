@@ -27,26 +27,47 @@ jobs:
         yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
         "$SDK/cmdline-tools/latest/bin/sdkmanager" "system-images;android-33;google_apis;x86_64"
         mkdir -p "$HOME/.android/avd/vivo.avd"
-        echo "image.sysdir.1=system-images/android-33/google_apis/x86_64/" > "$HOME/.android/avd/vivo.ini"
-        cat > "$HOME/.android/avd/vivo.avd/config.ini" <<'CFG'
+        echo "image.sysdir.1=$SYS_DIR/" > "$HOME/.android/avd/vivo.ini"
+        cat > "$HOME/.android/avd/vivo.avd/config.ini" <<CFG
         AvdId=vivo
         avd.ini.displayname=vivo
+        avd.ini.encoding=UTF-8
+        disk.dataPartition.size=6G
+        hw.accelerometer=yes
+        hw.audioInput=yes
+        hw.camera.back=none
+        hw.camera.front=none
         hw.cpu.arch=x86_64
+        hw.cpu.model=sandybridge
         hw.cpu.ncore=4
+        hw.device.hash2=MD5:1a56bfa29671165e3e28a22fb238d12b
         hw.device.manufacturer=Google
         hw.device.name=pixel_5
+        hw.gps=yes
+        hw.keyboard=yes
         hw.lcd.density=240
         hw.lcd.height=960
         hw.lcd.width=540
+        hw.mainKeys=no
         hw.ramSize=3072
-        hw.keyboard=yes
-        image.sysdir.1=system-images/android-33/google_apis/x86_64/
+        hw.screen=multi-touch
+        hw.sensors.orientation=yes
+        hw.sensors.proximity=no
+        hw.trackBall=no
+        image.sysdir.1=$SYS_DIR/
         playstore.enabled=false
+        runtime.network.latency=none
+        runtime.network.speed=full
+        skin.dynamic=yes
         skin.name=540x960
         tag.display=Google APIs
         tag.id=google_apis
+        vm.heapSize=256
         CFG
-        ls -la "$HOME/.android/avd/vivo.avd/"
+        echo "=== VERIFY ==="
+        cat "$HOME/.android/avd/vivo.ini"
+        grep "image.sysdir" "$HOME/.android/avd/vivo.avd/config.ini"
+        ls "$SYS_DIR/system.img"
     - name: Run capture session
       env:
         VNC_PASS: ${{ secrets.VNC_PASS }}

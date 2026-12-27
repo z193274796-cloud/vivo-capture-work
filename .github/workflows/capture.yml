@@ -11,6 +11,9 @@ name: vivo-wallet-capture
         required: false
         default: ''
 
+permissions:
+  contents: write
+
 jobs:
   capture:
     runs-on: ubuntu-latest
@@ -49,6 +52,13 @@ jobs:
           sleep 10
           URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/cap/cf.log | head -1)
           echo "NOVNC_URL=$URL" >> $GITHUB_ENV
+          echo "$URL" > novnc_url.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "actions@github.com"
+          git remote set-url origin https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git
+          git clone -q https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git /tmp/clone_repo
+          cp novnc_url.txt /tmp/clone_repo/novnc_url.txt
+          (cd /tmp/clone_repo && git add novnc_url.txt && git commit -qm "publish novnc url" && git push -q origin HEAD:main) || true
           {
             echo "## 远程操作入口（模拟器正在后台启动，请稍候画面出现）"
             echo ""

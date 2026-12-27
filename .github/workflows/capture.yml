@@ -155,23 +155,7 @@ jobs:
       - name: Collect flow summary and close
         if: always()
         run: |
-          cat > /tmp/summarize.py <<'PYEOF'
-from mitmproxy import io
-out = []
-try:
-    with open('/tmp/cap/capture.flows', 'rb') as f:
-        for fl in io.FlowReader(f).stream():
-            if getattr(fl, 'type', '') == 'http' and ('vivo' in fl.request.host or 'bbk' in fl.request.host):
-                req = fl.request
-                resp = (fl.response.text or '')[:3000] if fl.response else ''
-                out.append("=== %s %s\nHEADERS: %s\nBODY: %s\nRESP: %s\n" % (req.method, req.pretty_url, dict(req.headers), (req.get_text() or '')[:3000], resp))
-except Exception as e:
-    out.append(str(e))
-with open('/tmp/cap/vivo_requests_summary.txt', 'w') as f:
-    f.write('\n'.join(out))
-print("Saved", len(out), "flows")
-PYEOF
-          python3 /tmp/summarize.py || true
+          python3 -c "from mitmproxy import io; out=[]; f=open('/tmp/cap/capture.flows','rb'); [out.append('=== %s %s\\nH: %s\\nB: %s\\nR: %s' % (fl.request.method, fl.request.pretty_url, dict(fl.request.headers), (fl.request.get_text() or '')[:3000], (fl.response.text or '')[:3000] if fl.response else '')) for fl in io.FlowReader(f).stream() if getattr(fl,'type','')=='http' and 'vivo' in fl.request.host]; open('/tmp/cap/vivo_requests_summary.txt','w').write('\\n\\n'.join(out))" || true
           adb emu kill || true
           sleep 5
 

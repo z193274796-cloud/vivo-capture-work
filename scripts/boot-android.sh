@@ -37,6 +37,7 @@ docker run -d \
   "$IMAGE"
 
 hr
+docker exec -u 0 "$CONTAINER" sh -c "setprop persist.sys.nativebridge 1" 2>/dev/null || true
 echo "[3/3] 等待 Android 开机（最多 ${BOOT_TIMEOUT}s）"
 deadline=$((SECONDS + BOOT_TIMEOUT))
 ready=0

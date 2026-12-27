@@ -2,6 +2,8 @@
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
 export ANDROID_SDK_ROOT="$ANDROID_HOME"
 export DISPLAY=:99
+export ANDROID_AVD_HOME="$HOME/.android/avd"
+export ANDROID_SDK_HOME="$HOME"
 
 # start mitm + vnc
 nohup mitmdump -w /tmp/cap/capture.flows --set confdir=/tmp/mitm --listen-host 0.0.0.0 --listen-port 8080 > /tmp/cap/mitm.log 2>&1 &

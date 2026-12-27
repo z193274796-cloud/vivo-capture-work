@@ -22,52 +22,23 @@ jobs:
         chmod +x /tmp/cloudflared
     - name: Install Android 13 image and write AVD
       run: |
+        export ANDROID_SDK_HOME="$HOME"
+        export ANDROID_AVD_HOME="$HOME/.android/avd"
+        echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> $GITHUB_ENV
         SDK="${ANDROID_HOME}"
-        SYS_DIR="$SDK/system-images/android-33/google_apis/x86_64"
         yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
         "$SDK/cmdline-tools/latest/bin/sdkmanager" "system-images;android-33;google_apis;x86_64"
         mkdir -p "$HOME/.android/avd/vivo.avd"
-        echo "image.sysdir.1=$SYS_DIR/" > "$HOME/.android/avd/vivo.ini"
-        cat > "$HOME/.android/avd/vivo.avd/config.ini" <<CFG
-        AvdId=vivo
-        avd.ini.displayname=vivo
-        avd.ini.encoding=UTF-8
-        disk.dataPartition.size=6G
-        hw.accelerometer=yes
-        hw.audioInput=yes
-        hw.camera.back=none
-        hw.camera.front=none
-        hw.cpu.arch=x86_64
-        hw.cpu.model=sandybridge
-        hw.cpu.ncore=4
-        hw.device.hash2=MD5:1a56bfa29671165e3e28a22fb238d12b
-        hw.device.manufacturer=Google
-        hw.device.name=pixel_5
-        hw.gps=yes
-        hw.keyboard=yes
-        hw.lcd.density=240
-        hw.lcd.height=960
-        hw.lcd.width=540
-        hw.mainKeys=no
-        hw.ramSize=3072
-        hw.screen=multi-touch
-        hw.sensors.orientation=yes
-        hw.sensors.proximity=no
-        hw.trackBall=no
-        image.sysdir.1=$SYS_DIR/
-        playstore.enabled=false
-        runtime.network.latency=none
-        runtime.network.speed=full
-        skin.dynamic=yes
-        skin.name=540x960
-        tag.display=Google APIs
-        tag.id=google_apis
-        vm.heapSize=256
-        CFG
-        echo "=== VERIFY ==="
-        cat "$HOME/.android/avd/vivo.ini"
-        grep "image.sysdir" "$HOME/.android/avd/vivo.avd/config.ini"
-        ls "$SYS_DIR/system.img"
+        # Standard avdmanager format uses relative path from AVD content dir: ../../../system-images/... or ../../system-images? Actually avdmanager writes:
+        # image.sysdir.1 = ../../system-images/android-33/google_apis/x86_64/ (from ~/.android/avd/vivo.avd up two -> ~/.android, wrong!)
+        # avdmanager standard value is absolute path OR relative to SDK root with avd config path resolution. Best: use avdmanager WITH JAVA_HOME set, then inspect what it writes!
+        which java || true
+        ls "$SDK/cmdline-tools/latest/bin/avdmanager"
+        JAVA_HOME=$(dirname $(dirname $(readlink -f $(which java)))) "$SDK/cmdline-tools/latest/bin/avdmanager" create avd -n vivo -k "system-images;android-33;google_apis;x86_64" --force --device "pixel_5" || true
+        echo "=== find avd files anywhere ==="
+        find /home/runner -name "config.ini" 2>/dev/null | xargs -r ls -la
+        echo "=== content ==="
+        find /home/runner -name "config.ini" 2>/dev/null | head -n 1 | xargs -r cat
     - name: Run capture session
       env:
         VNC_PASS: ${{ secrets.VNC_PASS }}

@@ -1,17 +1,14 @@
 #!/usr/bin/env bash
-# 在 docker-android 容器里安装 mitmproxy 系统 CA 并设置全局代理
 set -euo pipefail
 C=android-container
 HASH=$(openssl x509 -inform PEM -subject_hash_old -in /tmp/mitm/mitmproxy-ca-cert.pem | head -1)
 
-echo "[mitm] push CA into container"
+echo "[mitm] push CA into container as root"
 docker cp /tmp/mitm/mitmproxy-ca-cert.pem "$C:/tmp/mitmproxy-ca.pem"
-docker exec "$C" sudo mkdir -p /system/etc/security/cacerts
-docker exec "$C" sudo cp /tmp/mitmproxy-ca.pem "/system/etc/security/cacerts/${HASH}.0"
-docker exec "$C" sudo chmod 644 "/system/etc/security/cacerts/${HASH}.0"
-# Android 14+ 可加 conscrypt apex；Android 11 只需 /system
+docker exec -u 0 "$C" sh -c "mkdir -p /system/etc/security/cacerts && cp /tmp/mitmproxy-ca.pem /system/etc/security/cacerts/${HASH}.0 && chmod 644 /system/etc/security/cacerts/${HASH}.0"
+# Android 14+ / Conscrypt APEX 目录也覆盖（Android 11 不存在则忽略）
+docker exec -u 0 "$C" sh -c "cp /tmp/mitmproxy-ca.pem /apex/com.android.conscrypt/cacerts/${HASH}.0 2>/dev/null || true; chmod 644 /apex/com.android.conscrypt/cacerts/${HASH}.0 2>/dev/null || true"
 docker exec "$C" bash -lc 'adb shell settings put global http_proxy 10.0.2.2:8080 || true'
 docker exec "$C" bash -lc 'adb shell settings put global device_provisioned 1 || true'
 docker exec "$C" bash -lc 'adb shell settings put secure user_setup_complete 1 || true'
-docker exec "$C" bash -lc 'adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE || true'
 echo "[mitm] CA + proxy configured, hash=$HASH"

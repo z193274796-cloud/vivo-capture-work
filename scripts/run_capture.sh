@@ -47,8 +47,10 @@ done
   echo "BOOT: $BOOT"
   echo "=== ADB DEVICES ==="
   adb devices -l 2>&1
-  echo "=== EMU LOG TAIL ==="
-  tail -n 120 /tmp/cap/emu.log
+  echo "=== EMU ERRORS ==="
+  grep -i -E "error|fatal|critical|failed|cannot|kvm|segfault|abort|warning.*lib" /tmp/cap/emu.log | tail -n 50
+  echo "=== EMU LAST 30 ==="
+  tail -n 30 /tmp/cap/emu.log
 cat /tmp/mitm/mitmproxy-ca-cert.pem > /dev/null
 } > /tmp/status.txt
 python3 scripts/post_issue.py /tmp/status.txt || true

@@ -35,7 +35,7 @@ jobs:
           export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "system-images;android-29;google_apis;x86_64" "platform-tools"
-          echo no | avdmanager create avd -n vivo -k "system-images;android-29;google_apis;x86_64" --force
+          echo no | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/avdmanager" create avd -n vivo -k "system-images;android-29;google_apis;x86_64" --force
 
       - name: Start mitmproxy and VNC desktop
         env:
@@ -63,7 +63,7 @@ jobs:
           export DISPLAY=:99
           export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           nohup "$ANDROID_SDK_ROOT/emulator/emulator" -avd vivo \
-            -no-audio -no-snapshot-save -gpu swiftshader_indirect \
+            -no-audio -no-snapshot-save -gpu swiftshader_indirect -skin 540x960 \
             -http-proxy http://127.0.0.1:8080 \
             -dns-server 223.5.5.5,8.8.8.8 \
             -build-prop ro.product.brand=vivo \
@@ -134,7 +134,7 @@ jobs:
             echo ""
             echo "   \`\`\`bash"
             echo "   export ANDROID_HOME=/usr/local/lib/android/sdk DISPLAY=:99"
-            echo "   \$ANDROID_HOME/emulator/emulator -avd vivo -no-audio -gpu swiftshader_indirect -http-proxy http://127.0.0.1:8080 -dns-server 223.5.5.5"
+            echo "   \$ANDROID_HOME/emulator/emulator -avd vivo -no-audio -gpu swiftshader_indirect -skin 540x960 -http-proxy http://127.0.0.1:8080 -dns-server 223.5.5.5"
             echo "   \`\`\`"
             echo ""
             echo "   > 如果看不到模拟器画面：进入桌面后在空白处右键 → Open Terminal (xterm)，输入 \`adb shell input keyevent 3\` 或运行上面的 emulator 命令挂载窗口。"
@@ -155,26 +155,23 @@ jobs:
       - name: Collect flow summary and close
         if: always()
         run: |
-          python3 - <<'PY'
-          from mitmproxy import io
-          from mitmproxy.exceptions import FlowReadException
-          out = []
-          try:
-              with open('/tmp/cap/capture.flows', 'rb') as f:
-                  for fl in io.FlowReader(f).stream():
-                      try:
-                          if fl.type == 'http' and ('vivo' in fl.request.host or 'bbk' in fl.request.host):
-                              req = fl.request
-                              resp = fl.response.text[:2000] if fl.response else ''
-                              out.append(f"=== {req.method} {req.pretty_url}\nHEADERS: {dict(req.headers)}\nBODY: {(req.get_text() or '')[:3000]}\nRESP: {resp}\n")
-                          except Exception:
-                              pass
-          except Exception as e:
-              out.append(str(e))
-          with open('/tmp/cap/vivo_requests_summary.txt', 'w') as f:
-              f.write('\n'.join(out))
-          print(f"Saved {len(out)} vivo-related HTTP flows")
-          PY
+          cat > /tmp/summarize.py <<'PYEOF'
+from mitmproxy import io
+out = []
+try:
+    with open('/tmp/cap/capture.flows', 'rb') as f:
+        for fl in io.FlowReader(f).stream():
+            if getattr(fl, 'type', '') == 'http' and ('vivo' in fl.request.host or 'bbk' in fl.request.host):
+                req = fl.request
+                resp = (fl.response.text or '')[:3000] if fl.response else ''
+                out.append("=== %s %s\nHEADERS: %s\nBODY: %s\nRESP: %s\n" % (req.method, req.pretty_url, dict(req.headers), (req.get_text() or '')[:3000], resp))
+except Exception as e:
+    out.append(str(e))
+with open('/tmp/cap/vivo_requests_summary.txt', 'w') as f:
+    f.write('\n'.join(out))
+print("Saved", len(out), "flows")
+PYEOF
+          python3 /tmp/summarize.py || true
           adb emu kill || true
           sleep 5
 

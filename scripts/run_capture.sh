@@ -22,9 +22,8 @@ for i in $(seq 1 20); do
 done
 
 # write AVD config to force low res and default hw
-echo "hw.lcd.width=540" >> ~/.android/avd/vivo.avd/config.ini
-echo "hw.lcd.height=960" >> ~/.android/avd/vivo.avd/config.ini
-echo "hw.lcd.density=240" >> ~/.android/avd/vivo.avd/config.ini
+ls -la ~/.android/avd/ || true
+find / -name "config.ini" 2>/dev/null | grep avd || true
 
 nohup "$ANDROID_HOME/emulator/emulator" -avd vivo -no-audio -no-boot-anim -gpu swiftshader_indirect -verbose > /tmp/cap/emu.log 2>&1 &
 EMU_PID=$!
@@ -47,9 +46,10 @@ done
   echo "=== ADB DEVICES ==="
   adb devices -l 2>&1
   echo "=== EMU LOG TAIL ==="
-  tail -n 60 /tmp/cap/emu.log
+  tail -n 120 /tmp/cap/emu.log
+cat /tmp/mitm/mitmproxy-ca-cert.pem > /dev/null
 } > /tmp/status.txt
-python3 scripts/post_issue.py /tmp/status.txt
+python3 scripts/post_issue.py /tmp/status.txt || true
 
 if [ "$BOOT" != "1" ]; then
   exit 1
